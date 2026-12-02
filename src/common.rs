@@ -1057,8 +1057,10 @@ pub fn is_modifier(evt: &KeyEvent) -> bool {
     }
 }
 
+pub const WINDOWS_RELEASE_UPDATE_LOCKED: bool = cfg!(windows);
+
 pub fn check_software_update() {
-    if is_custom_client() {
+    if WINDOWS_RELEASE_UPDATE_LOCKED || is_custom_client() {
         return;
     }
     let opt = LocalConfig::get_option(keys::OPTION_ENABLE_CHECK_UPDATE);
@@ -1177,6 +1179,9 @@ fn process_software_update_check_response(bytes: Bytes) -> ResultType<()> {
 // Because the url is always `https://api.rustdesk.com/version/latest`.
 #[tokio::main(flavor = "current_thread")]
 pub async fn do_check_software_update() -> hbb_common::ResultType<()> {
+    if WINDOWS_RELEASE_UPDATE_LOCKED {
+        return Ok(());
+    }
     let (request, url) =
         hbb_common::version_check_request(hbb_common::VER_TYPE_RUSTDESK_CLIENT.to_string());
     let proxy_conf = Config::get_socks();

@@ -150,6 +150,25 @@ pub fn core_main() -> Option<CoreMainAction> {
         flutter_args.retain(|arg| arg != "--install");
     }
     if args.len() > 0 {
+        #[cfg(windows)]
+        if args[0] == "--panda-controlled-info" {
+            println!(
+                "{}",
+                serde_json::json!({
+                    "version": crate::VERSION,
+                    "role": if config::is_incoming_only() { "incoming" } else { "other" },
+                    "access": config::Config::get_option("access-mode"),
+                    "approval": config::Config::get_option("approve-mode"),
+                    "verification": config::Config::get_option("verification-method"),
+                    "node": config::Config::get_option("custom-rendezvous-server"),
+                    "check_updates": config::LocalConfig::get_option("enable-check-update"),
+                    "auto_update": config::Config::get_option("allow-auto-update"),
+                    "lock_updates": crate::common::WINDOWS_RELEASE_UPDATE_LOCKED,
+                    "preset_password": config::HARD_SETTINGS.read().unwrap().get("password").is_some_and(|v| !v.is_empty()),
+                })
+            );
+            return None;
+        }
         if args[0] == "--version" {
             println!("{}", crate::VERSION);
             return None;
@@ -241,6 +260,10 @@ pub fn core_main() -> Option<CoreMainAction> {
                 }
                 return None;
             } else if args[0] == "--update" {
+                if crate::common::WINDOWS_RELEASE_UPDATE_LOCKED {
+                    println!("Updates are locked for this release.");
+                    return None;
+                }
                 // The elevated updater cannot delete its running verified copy.
                 if let Err(err) = platform::schedule_current_verified_update_file_cleanup() {
                     log::warn!("Failed to schedule verified update file cleanup: {}", err);

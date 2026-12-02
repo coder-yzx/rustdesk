@@ -1,0 +1,25 @@
+--- a/src/config.rs
++++ b/src/config.rs
+@@ -76 +76,8 @@
+-    pub static ref OVERWRITE_SETTINGS: RwLock<HashMap<String, String>> = Default::default();
++    pub static ref OVERWRITE_SETTINGS: RwLock<HashMap<String, String>> = RwLock::new(HashMap::from([
++        ("custom-rendezvous-server".to_owned(), "rustdesk.orangeboat.cn".to_owned()),
++        ("key".to_owned(), "F22UFp3htS4DfY1Gk3fhLpr47ci5v14bKs3Zuuh3a7E=".to_owned()),
++        ("access-mode".to_owned(), "full".to_owned()),
++        ("approve-mode".to_owned(), "password".to_owned()),
++        ("verification-method".to_owned(), "use-permanent-password".to_owned()),
++        ("allow-auto-update".to_owned(), "N".to_owned()),
++    ]));
+@@ -80,3 +87,9 @@
+-    pub static ref OVERWRITE_LOCAL_SETTINGS: RwLock<HashMap<String, String>> = Default::default();
+-    pub static ref HARD_SETTINGS: RwLock<HashMap<String, String>> = Default::default();
+-    pub static ref BUILTIN_SETTINGS: RwLock<HashMap<String, String>> = Default::default();
++    pub static ref OVERWRITE_LOCAL_SETTINGS: RwLock<HashMap<String, String>> = RwLock::new(HashMap::from([
++        ("enable-check-update".to_owned(), "N".to_owned()),
++    ]));
++    pub static ref HARD_SETTINGS: RwLock<HashMap<String, String>> = RwLock::new(HashMap::from([
++        ("conn-type".to_owned(), "incoming".to_owned()),
++    ]));
++    pub static ref BUILTIN_SETTINGS: RwLock<HashMap<String, String>> = RwLock::new(HashMap::from([
++        ("hide-network-settings".to_owned(), "Y".to_owned()),
++    ]));

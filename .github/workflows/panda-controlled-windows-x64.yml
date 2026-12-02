@@ -1,0 +1,154 @@
+name: Panda controlled Windows x64
+
+on:
+  push:
+    branches: [codex/rustdesk-controlled-153]
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: read
+
+env:
+  FLUTTER_VERSION: '3.24.5'
+  RUST_VERSION: '1.75'
+  VCPKG_BINARY_SOURCES: clear;x-gha,readwrite
+  VCPKG_COMMIT_ID: 9e593bb18ea69cc5095e012465dcd675a822ed0d
+  VCPKG_DEFAULT_HOST_TRIPLET: x64-windows-static
+  BUILD_PREREQUISITES_RUN: '45313949613'
+
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 140
+    steps:
+      - name: Check out RustDesk and its dependencies
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          submodules: recursive
+          persist-credentials: false
+
+      - name: Apply the incoming-only policy to hbb_common
+        shell: bash
+        run: |
+          test "$(git -C libs/hbb_common rev-parse HEAD)" = fae47e024dd83cef6aaecde0aa7d11731df11649
+          git -C libs/hbb_common apply --check --unidiff-zero ../../.github/patches/panda-controlled-config.patch
+          git -C libs/hbb_common apply --unidiff-zero ../../.github/patches/panda-controlled-config.patch
+
+      - name: Restore the RustDesk 1.5.3 Flutter bridge
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ env.BUILD_PREREQUISITES_RUN }}
+          name: bridge-artifact
+          path: .
+
+      - name: Install LLVM and Clang
+        uses: KyleMayes/install-llvm-action@ebc0426251bc40c7cd31162802432c68818ab8f0
+        with:
+          version: 15.0.6
+
+      - name: Install Flutter
+        uses: subosito/flutter-action@2783a3f08e1baf891508463f8c6653c258246225
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          architecture: x64
+
+      - name: Install the upstream custom Windows Flutter engine
+        run: |
+          flutter precache --windows
+          Invoke-WebRequest -Uri https://github.com/rustdesk/engine/releases/download/main/windows-x64-release.zip -OutFile windows-x64-release.zip
+          Expand-Archive -Path windows-x64-release.zip -DestinationPath windows-x64-release
+          $flutterRoot = Split-Path (Split-Path (Get-Command flutter).Source)
+          Copy-Item -Recurse -Force windows-x64-release/* "$flutterRoot/bin/cache/artifacts/engine/windows-x64-release/"
+
+      - name: Apply the upstream Flutter patch
+        shell: bash
+        run: |
+          patch_path="$PWD/.github/patches/flutter_3.24.4_dropdown_menu_enableFilter.diff"
+          cd "$(dirname "$(dirname "$(which flutter)")")"
+          git apply "$patch_path"
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+          targets: x86_64-pc-windows-msvc
+
+      - name: Enable the vcpkg binary cache
+        uses: actions/github-script@d7906e4ad0b1822421a7e6a35d5ca353c962f410
+        with:
+          script: |
+            core.exportVariable('ACTIONS_CACHE_URL', process.env.ACTIONS_CACHE_URL || '');
+            core.exportVariable('ACTIONS_RUNTIME_TOKEN', process.env.ACTIONS_RUNTIME_TOKEN || '');
+
+      - name: Setup vcpkg
+        uses: lukka/run-vcpkg@b1a0dd252f06b9e25b3c022a9a03bd7a427fb6a2
+        with:
+          vcpkgDirectory: C:\vcpkg
+          vcpkgGitCommitId: ${{ env.VCPKG_COMMIT_ID }}
+          doNotCache: false
+
+      - name: Install RustDesk dependencies
+        shell: bash
+        run: |
+          "$VCPKG_ROOT/vcpkg" install --triplet x64-windows-static --x-install-root="$VCPKG_ROOT/installed"
+
+      - name: Build the RustDesk client
+        run: |
+          python .\build.py --portable --flutter --skip-portable-pack --hwcodec --vram
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Move-Item ./flutter/build/windows/x64/runner/Release ./rustdesk
+          $versionResource = Get-ChildItem ./flutter/build/windows/x64 -Recurse -Filter Runner.res | Select-Object -First 1
+          if ($versionResource) { Copy-Item $versionResource.FullName ./libs/portable/Runner.res }
+
+      - name: Restore the AMD64 topmost-window helper
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ env.BUILD_PREREQUISITES_RUN }}
+          name: topmostwindow-artifacts-x64
+          path: rustdesk
+
+      - name: Add the Windows virtual display and printer drivers
+        shell: pwsh
+        run: ./.github/scripts/panda-controlled-windows-drivers.ps1
+
+      - name: Check the compiled role and version lock
+        shell: pwsh
+        run: |
+          $policy = & ./rustdesk/rustdesk.exe --panda-controlled-info | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $policy.version -ne '1.5.3' -or
+              $policy.role -ne 'incoming' -or $policy.access -ne 'full' -or
+              $policy.approval -ne 'password' -or $policy.verification -ne 'use-permanent-password' -or
+              $policy.node -ne 'rustdesk.orangeboat.cn' -or
+              $policy.check_updates -ne 'N' -or $policy.auto_update -ne 'N' -or
+              $policy.lock_updates -ne $true -or $policy.preset_password -ne $false) {
+            throw 'The compiled client policy did not match the dedicated release.'
+          }
+          $update = & ./rustdesk/rustdesk.exe --update | Out-String
+          if ($LASTEXITCODE -ne 0 -or $update.Trim() -ne 'Updates are locked for this release.') {
+            throw 'The client did not reject the update command as expected.'
+          }
+          New-Item -ItemType Directory -Path dist | Out-Null
+          $policy | ConvertTo-Json | Set-Content dist/compiled-policy.json -Encoding utf8
+
+      - name: Package the Windows installer
+        shell: bash
+        run: |
+          sed -i '/dpiAware/d' res/manifest.xml
+          pushd libs/portable
+          python -m pip install -r requirements.txt
+          python generate.py -f ../../rustdesk/ -o . -e ../../rustdesk/rustdesk.exe
+          popd
+          mv target/release/rustdesk-portable-packer.exe dist/rustdesk-1.5.3-windows-x64-controlled.exe
+          (cd dist && sha256sum rustdesk-1.5.3-windows-x64-controlled.exe > SHA256SUMS.txt)
+
+      - name: Upload the controlled installer
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: panda-rustdesk-1.5.3-windows-x64-controlled
+          path: dist/
+          if-no-files-found: error
+          retention-days: 14
